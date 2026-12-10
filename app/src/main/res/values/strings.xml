@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Volume Float</string>
+    <string name="status_active">Floating panel: Active</string>
+    <string name="status_inactive">Floating panel: Inactive</string>
+    <string name="btn_activate">Activate</string>
+    <string name="btn_stop">Stop</string>
+    <string name="overlay_permission_granted">Overlay permission: Granted</string>
+    <string name="overlay_permission_denied">Overlay permission: Not granted</string>
+    <string name="overlay_permission_explain">This app needs \"Display over other apps\" permission to show the floating volume panel on top of other applications.</string>
+    <string name="btn_open_overlay_settings">Open Overlay Settings</string>
+    <string name="notification_channel_name">Volume Float Service</string>
+    <string name="notification_channel_desc">Keeps the floating volume panel running</string>
+    <string name="notification_title">Volume Float is active</string>
+    <string name="notification_text">Tap to open · Stop action available</string>
+    <string name="notification_stop">Stop</string>
+    <string name="permission_notification_rationale">Notification permission is required so the floating service can run reliably in the background.</string>
+</resources>
