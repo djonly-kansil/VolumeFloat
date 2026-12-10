@@ -184,11 +184,13 @@ class FloatingService : Service() {
         floatingView.listener = object : FloatingView.Listener {
             override fun onVolumeUp() {
                 audioController.raiseVolume()
+                floatingView.showVolumeLevel(audioController.getCurrentVolume())
                 resetFadeTimer()
             }
 
             override fun onVolumeDown() {
                 audioController.lowerVolume()
+                floatingView.showVolumeLevel(audioController.getCurrentVolume())
                 resetFadeTimer()
             }
 
