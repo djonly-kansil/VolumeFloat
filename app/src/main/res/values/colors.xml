@@ -2,14 +2,33 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="panel_bg">#CC1A1A1A</color>
-    <color name="panel_bg_transparent">#4D1A1A1A</color>
-    <color name="primary">#FF6200EE</color>
-    <color name="primary_dark">#FF3700B3</color>
-    <color name="accent">#FF03DAC5</color>
-    <color name="background">#FFF5F5F5</color>
-    <color name="text_primary">#FF212121</color>
-    <color name="text_secondary">#FF757575</color>
-    <color name="button_activate">#FF4CAF50</color>
-    <color name="button_stop">#FFF44336</color>
+
+    <!-- App Surface & Typography Tokens -->
+    <color name="background">#FFF4F6F9</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="surface_border">#FFE2E8F0</color>
+    <color name="preview_stage_bg">#FF0F172A</color>
+    <color name="text_primary">#FF0F172A</color>
+    <color name="text_secondary">#FF64748B</color>
+    <color name="text_on_dark">#FFF8FAFC</color>
+    <color name="text_on_dark_muted">#FF94A3B8</color>
+
+    <!-- Brand & Action Colors -->
+    <color name="primary">#FF2563EB</color>
+    <color name="primary_dark">#FF1E293B</color>
+    <color name="accent">#FF0EA5E9</color>
+    <color name="button_activate">#FF10B981</color>
+    <color name="button_stop">#FFEF4444</color>
+    <color name="status_active_bg">#1F10B981</color>
+    <color name="status_active_fg">#FF059669</color>
+    <color name="status_inactive_bg">#1F64748B</color>
+    <color name="status_inactive_fg">#FF475569</color>
+    <color name="warning_bg">#1FF59E0B</color>
+    <color name="warning_fg">#FFB45309</color>
+
+    <!-- Chip States -->
+    <color name="chip_selected_bg">#1A2563EB</color>
+    <color name="chip_selected_border">#FF2563EB</color>
+    <color name="chip_unselected_bg">#FFF8FAFC</color>
+    <color name="chip_unselected_border">#FFE2E8F0</color>
 </resources>

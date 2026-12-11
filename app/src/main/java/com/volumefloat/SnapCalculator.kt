@@ -89,6 +89,60 @@ object SnapCalculator {
         return ((pos - start).toFloat() / available).coerceIn(0f, 1f)
     }
 
+    fun isHorizontalEdge(edge: Edge): Boolean = edge == Edge.TOP || edge == Edge.BOTTOM
+
+    /**
+     * Orientation-aware snap calculation: vertical edges (LEFT/RIGHT) use vertical dimensions
+     * and horizontal edges (TOP/BOTTOM) use horizontal dimensions.
+     */
+    fun calculateAdaptiveSnap(
+        currentX: Int,
+        currentY: Int,
+        currentWidth: Int,
+        currentHeight: Int,
+        verticalWidth: Int,
+        verticalHeight: Int,
+        horizontalWidth: Int,
+        horizontalHeight: Int,
+        boundsLeft: Int,
+        boundsTop: Int,
+        boundsRight: Int,
+        boundsBottom: Int
+    ): SnapResult {
+        val centerX = currentX + currentWidth / 2f
+        val centerY = currentY + currentHeight / 2f
+
+        val distLeft = centerX - boundsLeft
+        val distRight = boundsRight - centerX
+        val distTop = centerY - boundsTop
+        val distBottom = boundsBottom - centerY
+
+        val minDist = minOf(distLeft, distRight, distTop, distBottom)
+
+        return when (minDist) {
+            distLeft -> {
+                val y = clampY(currentY, verticalHeight, boundsTop, boundsBottom)
+                val norm = normalizeOffset(y, verticalHeight, boundsTop, boundsBottom)
+                SnapResult(Edge.LEFT, boundsLeft, y, norm)
+            }
+            distRight -> {
+                val y = clampY(currentY, verticalHeight, boundsTop, boundsBottom)
+                val norm = normalizeOffset(y, verticalHeight, boundsTop, boundsBottom)
+                SnapResult(Edge.RIGHT, (boundsRight - verticalWidth).coerceAtLeast(boundsLeft), y, norm)
+            }
+            distTop -> {
+                val x = clampX(currentX, horizontalWidth, boundsLeft, boundsRight)
+                val norm = normalizeOffset(x, horizontalWidth, boundsLeft, boundsRight)
+                SnapResult(Edge.TOP, x, boundsTop, norm)
+            }
+            else -> {
+                val x = clampX(currentX, horizontalWidth, boundsLeft, boundsRight)
+                val norm = normalizeOffset(x, horizontalWidth, boundsLeft, boundsRight)
+                SnapResult(Edge.BOTTOM, x, (boundsBottom - horizontalHeight).coerceAtLeast(boundsTop), norm)
+            }
+        }
+    }
+
     /**
      * Restore absolute position from stored edge + normalized offset.
      */
@@ -105,20 +159,24 @@ object SnapCalculator {
         val offset = normalizedOffset.coerceIn(0f, 1f)
         return when (edge) {
             Edge.LEFT -> {
-                val y = boundsTop + ((boundsBottom - boundsTop - panelHeight) * offset).toInt()
+                val availY = (boundsBottom - boundsTop - panelHeight).coerceAtLeast(0)
+                val y = boundsTop + (availY * offset).toInt()
                 Pair(boundsLeft, y)
             }
             Edge.RIGHT -> {
-                val y = boundsTop + ((boundsBottom - boundsTop - panelHeight) * offset).toInt()
-                Pair(boundsRight - panelWidth, y)
+                val availY = (boundsBottom - boundsTop - panelHeight).coerceAtLeast(0)
+                val y = boundsTop + (availY * offset).toInt()
+                Pair((boundsRight - panelWidth).coerceAtLeast(boundsLeft), y)
             }
             Edge.TOP -> {
-                val x = boundsLeft + ((boundsRight - boundsLeft - panelWidth) * offset).toInt()
+                val availX = (boundsRight - boundsLeft - panelWidth).coerceAtLeast(0)
+                val x = boundsLeft + (availX * offset).toInt()
                 Pair(x, boundsTop)
             }
             Edge.BOTTOM -> {
-                val x = boundsLeft + ((boundsRight - boundsLeft - panelWidth) * offset).toInt()
-                Pair(x, boundsBottom - panelHeight)
+                val availX = (boundsRight - boundsLeft - panelWidth).coerceAtLeast(0)
+                val x = boundsLeft + (availX * offset).toInt()
+                Pair(x, (boundsBottom - panelHeight).coerceAtLeast(boundsTop))
             }
         }
     }

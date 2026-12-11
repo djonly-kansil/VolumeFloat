@@ -1,13 +1,15 @@
 package com.volumefloat
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -18,19 +20,27 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * Foreground service that hosts the floating volume panel via WindowManager.
+ * Foreground service hosting the interactive floating volume panel via WindowManager.
+ * Handles edge-snap animations, idle alpha fade, configuration/rotation sync,
+ * live config updates, and external volume change observation.
  */
 class FloatingService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.volumefloat.ACTION_STOP"
+        const val ACTION_UPDATE_CONFIG = "com.volumefloat.ACTION_UPDATE_CONFIG"
+        const val ACTION_RESET_POSITION = "com.volumefloat.ACTION_RESET_POSITION"
+        const val ACTION_SERVICE_STATE_CHANGED = "com.volumefloat.ACTION_SERVICE_STATE_CHANGED"
+        const val ACTION_VOLUME_SYNC = "com.volumefloat.ACTION_VOLUME_SYNC"
+
         private const val CHANNEL_ID = "volume_float_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val FADE_DELAY_MS = 3000L
+        private const val SNAP_ANIM_DURATION_MS = 180L
 
         @Volatile
         var isRunning: Boolean = false
@@ -40,34 +50,66 @@ class FloatingService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var floatingView: FloatingView
     private lateinit var layoutParams: WindowManager.LayoutParams
+    private lateinit var prefsManager: PrefsManager
     private lateinit var audioController: AudioController
     private lateinit var positionManager: PositionManager
 
+    private var config: PanelConfig = PanelConfig()
+    private var currentEdge: SnapCalculator.Edge = SnapCalculator.Edge.RIGHT
+    private var currentOffset: Float = 0.5f
+    private var lastObservedVolume: Int = -1
+    private var density = 1f
+    private var snapAnimator: ValueAnimator? = null
+
     private val handler = Handler(Looper.getMainLooper())
+
     private val fadeRunnable = Runnable {
-        floatingView.setOpaque(false)
-        // also lower the window alpha for the whole view
-        layoutParams.alpha = 0.3f
-        try {
-            windowManager.updateViewLayout(floatingView, layoutParams)
-        } catch (_: Exception) { }
+        if (::floatingView.isInitialized) {
+            floatingView.setIdleState(true)
+            layoutParams.alpha = config.idleOpacity
+            safeUpdateViewLayout()
+        }
     }
 
-    private var density = 1f
+    private val volumeObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            syncExternalVolumeChange()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        audioController = AudioController(this)
+        prefsManager = PrefsManager(this)
+        audioController = AudioController(this, prefsManager)
         positionManager = PositionManager(this)
         density = resources.displayMetrics.density
+        config = prefsManager.loadConfig()
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_CONFIG -> {
+                if (isRunning && ::floatingView.isInitialized) {
+                    applyConfigLive()
+                }
+                return START_STICKY
+            }
+            ACTION_RESET_POSITION -> {
+                positionManager.clear()
+                if (isRunning && ::floatingView.isInitialized) {
+                    currentEdge = SnapCalculator.Edge.RIGHT
+                    currentOffset = 0.5f
+                    applyEdgeAndPosition(animated = true)
+                }
+                return START_STICKY
+            }
         }
 
         if (!Settings.canDrawOverlays(this)) {
@@ -78,9 +120,25 @@ class FloatingService : Service() {
         startAsForeground()
         if (!isRunning) {
             addFloatingView()
+            registerVolumeObserver()
             isRunning = true
+            notifyServiceStateChanged()
+        } else if (::floatingView.isInitialized) {
+            applyConfigLive()
         }
         return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        density = resources.displayMetrics.density
+        if (isRunning && ::floatingView.isInitialized) {
+            handler.post {
+                if (isRunning && ::floatingView.isInitialized) {
+                    applyEdgeAndPosition(animated = false)
+                }
+            }
+        }
     }
 
     private fun startAsForeground() {
@@ -92,8 +150,6 @@ class FloatingService : Service() {
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -147,68 +203,83 @@ class FloatingService : Service() {
     }
 
     private fun addFloatingView() {
+        config = prefsManager.loadConfig()
         floatingView = FloatingView(this)
-        val widthPx = (FloatingView.WIDTH_DP * density).toInt()
-        val heightPx = (FloatingView.HEIGHT_DP * density).toInt()
+        floatingView.applyConfig(config)
+
+        val saved = positionManager.load()
+        if (saved != null) {
+            currentEdge = saved.first
+            currentOffset = saved.second
+        } else {
+            currentEdge = SnapCalculator.Edge.RIGHT
+            currentOffset = 0.5f
+        }
+        floatingView.setSnappedEdge(currentEdge)
+
+        val (widthPx, heightPx) = getPanelSizePx(currentEdge)
+        val bounds = getSafeBounds()
+        val (initX, initY) = SnapCalculator.restorePosition(
+            currentEdge,
+            currentOffset,
+            widthPx,
+            heightPx,
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom
+        )
 
         layoutParams = WindowManager.LayoutParams(
             widthPx,
             heightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = initX
+            y = initY
             alpha = 1.0f
         }
 
-        // Restore or default position
-        val bounds = getSafeBounds()
-        val saved = positionManager.load()
-        if (saved != null) {
-            val (x, y) = SnapCalculator.restorePosition(
-                saved.first, saved.second,
-                widthPx, heightPx,
-                bounds.left, bounds.top, bounds.right, bounds.bottom
-            )
-            layoutParams.x = x
-            layoutParams.y = y
-        } else {
-            // Default: right edge, middle
-            layoutParams.x = bounds.right - widthPx
-            layoutParams.y = (bounds.top + bounds.bottom - heightPx) / 2
-        }
+        lastObservedVolume = audioController.getCurrentVolume()
+        floatingView.updateVolumeState(
+            lastObservedVolume,
+            audioController.getMaxVolume(),
+            showOverlay = false
+        )
 
         floatingView.listener = object : FloatingView.Listener {
             override fun onVolumeUp() {
-                audioController.raiseVolume()
-                floatingView.showVolumeLevel(audioController.getCurrentVolume())
-                resetFadeTimer()
+                val vol = audioController.raiseVolume()
+                onInternalVolumeUpdated(vol)
             }
 
             override fun onVolumeDown() {
-                audioController.lowerVolume()
-                floatingView.showVolumeLevel(audioController.getCurrentVolume())
-                resetFadeTimer()
+                val vol = audioController.lowerVolume()
+                onInternalVolumeUpdated(vol)
+            }
+
+            override fun onToggleMute() {
+                audioController.toggleMute()
+                onInternalVolumeUpdated(audioController.getCurrentVolume())
             }
 
             override fun onDragStart() {
+                snapAnimator?.cancel()
                 handler.removeCallbacks(fadeRunnable)
-                floatingView.setOpaque(true)
+                floatingView.setIdleState(false)
                 layoutParams.alpha = 1.0f
-                try {
-                    windowManager.updateViewLayout(floatingView, layoutParams)
-                } catch (_: Exception) { }
+                safeUpdateViewLayout()
             }
 
             override fun onDrag(dx: Float, dy: Float) {
                 layoutParams.x = (layoutParams.x + dx).toInt()
                 layoutParams.y = (layoutParams.y + dy).toInt()
-                try {
-                    windowManager.updateViewLayout(floatingView, layoutParams)
-                } catch (_: Exception) { }
+                safeUpdateViewLayout()
             }
 
             override fun onDragEnd() {
@@ -218,94 +289,216 @@ class FloatingService : Service() {
 
             override fun onTouchDown() {
                 resetFadeTimer()
-                floatingView.setOpaque(true)
-                layoutParams.alpha = 1.0f
-                try {
-                    windowManager.updateViewLayout(floatingView, layoutParams)
-                } catch (_: Exception) { }
             }
         }
 
         try {
             windowManager.addView(floatingView, layoutParams)
             resetFadeTimer()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             stopSelf()
         }
     }
 
-    private fun snapToNearestEdge() {
-        val widthPx = floatingView.width
-        val heightPx = floatingView.height
-        if (widthPx == 0 || heightPx == 0) return
+    private fun onInternalVolumeUpdated(newLevel: Int) {
+        lastObservedVolume = newLevel
+        floatingView.updateVolumeState(newLevel, audioController.getMaxVolume(), showOverlay = true)
+        resetFadeTimer()
+        notifyVolumeSync()
+    }
+
+    private fun syncExternalVolumeChange() {
+        if (!isRunning || !::floatingView.isInitialized) return
+        val current = audioController.getCurrentVolume()
+        if (current != lastObservedVolume) {
+            lastObservedVolume = current
+            floatingView.updateVolumeState(current, audioController.getMaxVolume(), showOverlay = true)
+            resetFadeTimer()
+            notifyVolumeSync()
+        }
+    }
+
+    private fun applyConfigLive() {
+        config = prefsManager.loadConfig()
+        floatingView.applyConfig(config)
+        applyEdgeAndPosition(animated = false)
+        floatingView.updateVolumeState(
+            audioController.getCurrentVolume(),
+            audioController.getMaxVolume(),
+            showOverlay = false
+        )
+        resetFadeTimer()
+    }
+
+    private fun applyEdgeAndPosition(animated: Boolean) {
+        val (wPx, hPx) = getPanelSizePx(currentEdge)
+        layoutParams.width = wPx
+        layoutParams.height = hPx
+        floatingView.setSnappedEdge(currentEdge)
 
         val bounds = getSafeBounds()
-        val result = SnapCalculator.calculateSnap(
-            layoutParams.x, layoutParams.y,
-            widthPx, heightPx,
-            bounds.left, bounds.top, bounds.right, bounds.bottom
+        val (targetX, targetY) = SnapCalculator.restorePosition(
+            currentEdge,
+            currentOffset,
+            wPx,
+            hPx,
+            bounds.left,
+            bounds.top,
+            bounds.right,
+            bounds.bottom
         )
-        layoutParams.x = result.x
-        layoutParams.y = result.y
-        try {
-            windowManager.updateViewLayout(floatingView, layoutParams)
-        } catch (_: Exception) { }
-        positionManager.save(result.edge, result.normalizedOffset)
+        if (animated) {
+            animateWindowTo(targetX, targetY)
+        } else {
+            layoutParams.x = targetX
+            layoutParams.y = targetY
+            safeUpdateViewLayout()
+        }
+    }
+
+    private fun snapToNearestEdge() {
+        val curW = if (floatingView.width > 0) floatingView.width else layoutParams.width
+        val curH = if (floatingView.height > 0) floatingView.height else layoutParams.height
+        val (vertW, vertH) = getPanelSizePx(SnapCalculator.Edge.RIGHT)
+        val (horizW, horizH) = getPanelSizePx(SnapCalculator.Edge.TOP)
+
+        val bounds = getSafeBounds()
+        val result = SnapCalculator.calculateAdaptiveSnap(
+            currentX = layoutParams.x,
+            currentY = layoutParams.y,
+            currentWidth = curW,
+            currentHeight = curH,
+            verticalWidth = vertW,
+            verticalHeight = vertH,
+            horizontalWidth = horizW,
+            horizontalHeight = horizH,
+            boundsLeft = bounds.left,
+            boundsTop = bounds.top,
+            boundsRight = bounds.right,
+            boundsBottom = bounds.bottom
+        )
+
+        currentEdge = result.edge
+        currentOffset = result.normalizedOffset
+        positionManager.save(currentEdge, currentOffset)
+
+        val (targetW, targetH) = getPanelSizePx(currentEdge)
+        layoutParams.width = targetW
+        layoutParams.height = targetH
+        floatingView.setSnappedEdge(currentEdge)
+        floatingView.triggerHapticTick()
+        animateWindowTo(result.x, result.y)
+    }
+
+    private fun animateWindowTo(targetX: Int, targetY: Int) {
+        snapAnimator?.cancel()
+        val startX = layoutParams.x
+        val startY = layoutParams.y
+        if (startX == targetX && startY == targetY) {
+            safeUpdateViewLayout()
+            return
+        }
+
+        snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SNAP_ANIM_DURATION_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val f = anim.animatedFraction
+                layoutParams.x = (startX + (targetX - startX) * f).toInt()
+                layoutParams.y = (startY + (targetY - startY) * f).toInt()
+                safeUpdateViewLayout()
+            }
+            start()
+        }
+    }
+
+    private fun getPanelSizePx(edge: SnapCalculator.Edge): Pair<Int, Int> {
+        val (wDp, hDp) = config.dimensionsDp(SnapCalculator.isHorizontalEdge(edge))
+        return (wDp * density).toInt().coerceAtLeast(1) to (hDp * density).toInt().coerceAtLeast(1)
     }
 
     data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
     private fun getSafeBounds(): Bounds {
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
-        var left = 0
-        var top = 0
-        var right = metrics.widthPixels
-        var bottom = metrics.heightPixels
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val insets = windowManager.currentWindowMetrics.windowInsets
-            val systemBars = insets.getInsets(
+            val metrics = windowManager.currentWindowMetrics
+            val windowBounds = metrics.bounds
+            val systemBars = metrics.windowInsets.getInsets(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             )
-            left = systemBars.left
-            top = systemBars.top
-            right = metrics.widthPixels - systemBars.right
-            bottom = metrics.heightPixels - systemBars.bottom
+            return Bounds(
+                left = windowBounds.left + systemBars.left,
+                top = windowBounds.top + systemBars.top,
+                right = windowBounds.right - systemBars.right,
+                bottom = windowBounds.bottom - systemBars.bottom
+            )
         } else {
-            // Approximate status bar
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            var top = 0
+            var bottom = metrics.heightPixels
             val statusBarId = resources.getIdentifier("status_bar_height", "dimen", "android")
             if (statusBarId > 0) {
                 top = resources.getDimensionPixelSize(statusBarId)
             }
-            // Navigation bar approx
             val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
             if (navId > 0) {
                 bottom -= resources.getDimensionPixelSize(navId)
             }
+            return Bounds(0, top, metrics.widthPixels, bottom)
         }
-        return Bounds(left, top, right, bottom)
     }
 
     private fun resetFadeTimer() {
         handler.removeCallbacks(fadeRunnable)
-        floatingView.setOpaque(true)
-        layoutParams.alpha = 1.0f
+        if (::floatingView.isInitialized) {
+            floatingView.setIdleState(false)
+            layoutParams.alpha = 1.0f
+            safeUpdateViewLayout()
+            handler.postDelayed(fadeRunnable, config.fadeDelayMs)
+        }
+    }
+
+    private fun safeUpdateViewLayout() {
         try {
-            windowManager.updateViewLayout(floatingView, layoutParams)
+            if (::floatingView.isInitialized && floatingView.isAttachedToWindow) {
+                windowManager.updateViewLayout(floatingView, layoutParams)
+            }
         } catch (_: Exception) { }
-        handler.postDelayed(fadeRunnable, FADE_DELAY_MS)
+    }
+
+    private fun registerVolumeObserver() {
+        try {
+            contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeObserver
+            )
+        } catch (_: Exception) { }
+    }
+
+    private fun notifyServiceStateChanged() {
+        sendBroadcast(Intent(ACTION_SERVICE_STATE_CHANGED).setPackage(packageName))
+    }
+
+    private fun notifyVolumeSync() {
+        sendBroadcast(Intent(ACTION_VOLUME_SYNC).setPackage(packageName))
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(fadeRunnable)
+        snapAnimator?.cancel()
+        handler.removeCallbacksAndMessages(null)
+        try {
+            contentResolver.unregisterContentObserver(volumeObserver)
+        } catch (_: Exception) { }
         try {
             if (::floatingView.isInitialized) {
                 windowManager.removeView(floatingView)
             }
         } catch (_: Exception) { }
         isRunning = false
+        notifyServiceStateChanged()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

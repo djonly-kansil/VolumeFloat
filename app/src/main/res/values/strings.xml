@@ -1,18 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Volume Float</string>
-    <string name="status_active">Floating panel: Active</string>
-    <string name="status_inactive">Floating panel: Inactive</string>
-    <string name="btn_activate">Activate</string>
-    <string name="btn_stop">Stop</string>
-    <string name="overlay_permission_granted">Overlay permission: Granted</string>
-    <string name="overlay_permission_denied">Overlay permission: Not granted</string>
-    <string name="overlay_permission_explain">This app needs \"Display over other apps\" permission to show the floating volume panel on top of other applications.</string>
-    <string name="btn_open_overlay_settings">Open Overlay Settings</string>
+    <string name="app_subtitle">Lightweight floating media volume control</string>
+
+    <!-- Service Status & Controls -->
+    <string name="status_active">Active</string>
+    <string name="status_inactive">Inactive</string>
+    <string name="preview_caption">Live Panel Preview</string>
+    <string name="preview_gestures">Tap +/- · Hold repeat · Double-tap mute · Drag edge</string>
+    <string name="btn_activate">Activate Panel</string>
+    <string name="btn_stop">Stop Panel</string>
+    <string name="btn_reset_position">Reset Position</string>
+
+    <!-- Permissions -->
+    <string name="overlay_permission_granted">Overlay permission granted</string>
+    <string name="overlay_permission_denied">Overlay permission required</string>
+    <string name="overlay_permission_explain">Grant "Display over other apps" so the floating volume panel can stay visible on top of other apps.</string>
+    <string name="btn_open_overlay_settings">Grant Overlay</string>
+    <string name="permission_notification_rationale">Notification permission lets the floating service run reliably in the background.</string>
+
+    <!-- Quick Volume Test -->
+    <string name="section_quick_volume">MEDIA VOLUME TEST</string>
+    <string name="volume_level_format">%1$d / %2$d</string>
+    <string name="volume_muted">Muted</string>
+    <string name="btn_mute">Mute</string>
+    <string name="btn_unmute">Unmute</string>
+    <string name="cd_volume_seekbar">Media volume slider</string>
+    <string name="cd_preview_panel">Live preview of the floating volume panel</string>
+
+    <!-- Customization -->
+    <string name="section_appearance">APPEARANCE</string>
+    <string name="label_panel_size">Panel Size</string>
+    <string name="size_compact">Compact</string>
+    <string name="size_balanced">Balanced</string>
+    <string name="size_comfortable">Large</string>
+
+    <string name="label_panel_theme">Panel Theme</string>
+    <string name="theme_obsidian">Obsidian</string>
+    <string name="theme_frosted">Frosted</string>
+    <string name="theme_cyan">Cyan</string>
+    <string name="theme_amber">Amber</string>
+
+    <string name="label_idle_opacity">Idle Opacity</string>
+    <string name="opacity_percent_format">%1$d%%</string>
+    <string name="cd_opacity_seekbar">Idle panel opacity slider</string>
+
+    <string name="label_fade_delay">Auto-Fade Delay</string>
+    <string name="delay_2s">2s</string>
+    <string name="delay_3s">3s</string>
+    <string name="delay_5s">5s</string>
+
+    <string name="section_behavior">BEHAVIOR &amp; SYSTEM</string>
+    <string name="label_haptic">Haptic Feedback</string>
+    <string name="desc_haptic">Subtle vibration on volume steps, mute, and snap</string>
+    <string name="label_double_tap_mute">Double-Tap to Mute</string>
+    <string name="desc_double_tap_mute">Double-tap panel to mute and restore volume</string>
+    <string name="label_auto_start">Auto-Start on Boot</string>
+    <string name="desc_auto_start">Automatically show floating panel after device restart</string>
+
+    <!-- Notification -->
     <string name="notification_channel_name">Volume Float Service</string>
     <string name="notification_channel_desc">Keeps the floating volume panel running</string>
     <string name="notification_title">Volume Float is active</string>
     <string name="notification_text">Tap to open · Stop action available</string>
     <string name="notification_stop">Stop</string>
-    <string name="permission_notification_rationale">Notification permission is required so the floating service can run reliably in the background.</string>
+
+    <!-- Feedback Messages -->
+    <string name="msg_position_reset">Panel position reset to default edge</string>
 </resources>
