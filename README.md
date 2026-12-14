@@ -8,8 +8,8 @@ Lightweight native Android app that provides a floating media-volume control pan
 - Controls **media volume only** (`STREAM_MUSIC`)
 - Drag the panel and it snaps to the nearest screen edge (left / right / top / bottom)
 - Last position is remembered (edge + normalized offset)
-- Auto-fades to 30 % opacity after 3 seconds of inactivity; returns to full opacity on touch
-- Minimal foreground service with a low-importance, silent notification
+- Auto-fades to 30 % opacity after 3 seconds of inactivity; returns to full opacity on touchhxbh
+- Minimal foreground service with a low-importance, silent notificatiook lahn
 - No internet, no analytics, no ads, no unnecessary permissions
 
 ## Requirements
